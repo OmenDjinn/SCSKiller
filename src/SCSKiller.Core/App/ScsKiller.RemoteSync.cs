@@ -13,9 +13,11 @@ public sealed record RemoteSyncStatus(bool Running, DateTimeOffset? LastAt, stri
 
 /// <summary>Unofficial (fork): keeps every game's recording in step with a folder named <c>scskiller</c> on an rclone remote
 /// (<see cref="Settings.SyncRemote"/>). Each game is one file there, "&lt;name&gt; (&lt;data folder&gt;).db" (or .foz for a
-/// Vulkan game). Both sides are merged by record key, never overwritten: a pass downloads a file the remote has records of
-/// that this PC lacks and merges them in, then uploads this PC's copy where it has records the remote lacks. Nothing is
-/// deleted from the remote except a game's file under an older name, once its records went up under the current one.
+/// Vulkan game), and <c>versions.json</c> there says which game version each file was recorded with. The newer game version
+/// wins: its side's file replaces the other's. On the same version (or one side's unknown) both are merged by record key:
+/// a pass merges in the remote's records this PC lacks, then uploads this PC's copy where it has records the remote lacks,
+/// so the result holds at least as many as either side. Nothing is deleted from the remote except a game's file under an
+/// older name, once its records went up under the current one.
 /// rclone does the transport with the remote's own login: SCSKiller never sees a password.</summary>
 public sealed partial class ScsKiller
 {
@@ -171,6 +173,47 @@ public sealed partial class ScsKiller
 
     sealed record RemoteFile(string Name, long Size, DateTimeOffset ModTime);
 
+    const string VersionsFile = "versions.json";
+
+    /// <summary>versions.json on the remote, per file: the game version it was recorded with and its record count.</summary>
+    public sealed record RemoteEntry(string? Version, int Records, DateTimeOffset At);
+
+    /// <summary>Which game version is newer: a Steam build id by number, a dotted version by its parts; 0 when equal or
+    /// either is unknown (then both sides are merged).</summary>
+    public static int CompareGameVersions(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b) || a == b) return 0;
+        if (long.TryParse(a, out var x) && long.TryParse(b, out var y)) return x.CompareTo(y);
+        if (Version.TryParse(a.TrimStart('v', 'V'), out var va) && Version.TryParse(b.TrimStart('v', 'V'), out var vb)) return va.CompareTo(vb);
+        return 0;   // not comparable: merged
+    }
+
+    Dictionary<string, RemoteEntry> ReadVersions(string root, string tmp)
+    {
+        var got = Path.Combine(tmp, "versions-" + Guid.NewGuid().ToString("N") + ".json");
+        var (code, output) = Rclone(["copyto", $"{root}/{VersionsFile}", got]);
+        try
+        {
+            if (code != 0 || !File.Exists(got)) return [];   // none yet
+            return JsonSerializer.Deserialize<Dictionary<string, RemoteEntry>>(File.ReadAllText(got)) ?? [];
+        }
+        catch (JsonException) { Log?.Report("remote sync: versions.json is unreadable: written anew"); return []; }
+        finally { try { File.Delete(got); } catch (IOException) { } }
+    }
+
+    /// <summary>Writes this pass's entries over the remote's latest versions.json (read again just before, so another PC's
+    /// entries written meanwhile stay), dropping names that went away.</summary>
+    void WriteVersions(string root, string tmp, Dictionary<string, RemoteEntry> changed, HashSet<string> removed)
+    {
+        var all = ReadVersions(root, tmp);
+        foreach (var name in removed) all.Remove(name);
+        foreach (var (name, entry) in changed) all[name] = entry;
+        var file = Path.Combine(tmp, VersionsFile);
+        File.WriteAllText(file, JsonSerializer.Serialize(new SortedDictionary<string, RemoteEntry>(all, StringComparer.Ordinal), new JsonSerializerOptions { WriteIndented = true }));
+        RcloneOrThrow("copyto", file, $"{root}/{VersionsFile}");
+        File.Delete(file);
+    }
+
     static readonly Regex RemoteName = new(@"^(?<name>.*) \((?<folder>[^()]+)\)\.(?<ext>db|foz)$", RegexOptions.CultureInvariant);
 
     /// <summary>One pass over every game. Returns what it did, in a line.</summary>
@@ -220,11 +263,14 @@ public sealed partial class ScsKiller
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { saved = []; }
         foreach (var s in saved.Concat(Games)) names[Path.GetFileName(Store.GameDir(s.Game.Id))] = s.Game;
 
-        int down = 0, up = 0, records = 0, failed = 0;
+        int down = 0, up = 0, records = 0, replaced = 0, failed = 0;
         string? firstError = null;
         var tmp = Directory.CreateTempSubdirectory("scskiller-sync-");
         try
         {
+            var versions = ReadVersions(root, tmp.FullName);
+            var changed = new Dictionary<string, RemoteEntry>();
+            var removed = new HashSet<string>();
             foreach (var key in local.Union(remoteBy.Keys).OrderBy(k => k.Folder).ThenBy(k => k.Ext))
             {
                 var theirs = remoteBy.GetValueOrDefault(key) ?? [];
@@ -233,9 +279,10 @@ public sealed partial class ScsKiller
                 var canonical = $"{Safe(display)} ({key.Folder}).{key.Ext}";
                 try
                 {
-                    var r = SyncOne(root, key.Folder, key.Ext, canonical, theirs, game, state, tmp.FullName);
+                    var r = SyncOne(root, key.Folder, key.Ext, canonical, theirs, game, state, tmp.FullName, versions, changed, removed);
                     if (r.Down > 0) { down++; records += r.Down; }
                     if (r.Up) up++;
+                    if (r.Replaced) replaced++;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
                 {
@@ -244,6 +291,7 @@ public sealed partial class ScsKiller
                     Log?.Report($"remote sync: {display}: {e.Message}");
                 }
             }
+            if (changed.Count > 0 || removed.Count > 0) WriteVersions(root, tmp.FullName, changed, removed);
         }
         finally
         {
@@ -251,7 +299,8 @@ public sealed partial class ScsKiller
         }
         state.Remote = remote;
         SaveSyncState(state);
-        var line = $"{local.Union(remoteBy.Keys).Count()} recordings in step; {down} merged in ({records} new records), {up} uploaded";
+        var line = $"{local.Union(remoteBy.Keys).Count()} recordings in step; {down} merged in ({records} new records), {up} uploaded"
+            + (replaced > 0 ? $", {replaced} replaced by a newer game version" : "");
         if (failed > 0) throw new IOException($"{failed} failed, first: {firstError} ({line})");
         Log?.Report($"remote sync with {root}: {line}");
         return line;
@@ -267,55 +316,111 @@ public sealed partial class ScsKiller
     static string Stamp(long size, DateTimeOffset at) => $"{size}@{at.UtcTicks}";
     static string LocalStamp(string path) => File.Exists(path) ? Stamp(new FileInfo(path).Length, new FileInfo(path).LastWriteTimeUtc) : "none";
 
-    /// <summary>One game's file of one kind: merges the remote's into this PC's copy, then uploads where this PC has more.
-    /// Returns the records merged in and whether it uploaded.</summary>
-    (int Down, bool Up) SyncOne(string root, string folder, string ext, string canonical, List<RemoteFile> theirs, Game? game, SyncState state, string tmp)
+    /// <summary>One game's file of one kind. The newer game version's side replaces the other's; on the same version the
+    /// remote's records are merged in, then this PC's copy goes up where it has records the remote lacks. Returns the records
+    /// merged in, whether it uploaded and whether a newer game version replaced a side.</summary>
+    (int Down, bool Up, bool Replaced) SyncOne(string root, string folder, string ext, string canonical, List<RemoteFile> theirs, Game? game,
+        SyncState state, string tmp, Dictionary<string, RemoteEntry> versions, Dictionary<string, RemoteEntry> changed, HashSet<string> removed)
     {
         var gameId = AppStore.GameId(folder);
         var dir = Path.Combine(Store.DataDir, "games", folder);
         var store = Path.Combine(dir, "recording.db");   // the lock's name for both kinds (FozPath is guarded by it)
         var path = ext == "db" ? store : Path.Combine(dir, VulkanPlan.RecordingFile);
+        var listed = Games.FirstOrDefault(s => s.Game.Id == gameId)?.Game;   // a game listed now: its keys and plan
 
-        // settled: the same remote and local files as when both last held the same records
-        string Key(RemoteFile f) => f.Name;
-        if (theirs.Count == 1 && theirs[0].Name == canonical && state.Settled.GetValueOrDefault(Key(theirs[0])) == $"{Stamp(theirs[0].Size, theirs[0].ModTime)}|{LocalStamp(path)}")
-            return (0, false);
+        var mineVer = game?.Version;
+        var theirVer = (theirs.FirstOrDefault(f => f.Name == canonical) ?? theirs.FirstOrDefault()) is { } tf ? versions.GetValueOrDefault(tf.Name)?.Version : null;
+        var haveLocal = Length(path) > 0;
+        var cmp = haveLocal && theirs.Count > 0 ? CompareGameVersions(mineVer, theirVer) : 0;
 
-        // 1. the remote's records this PC lacks
+        // settled: the same remote and local files (and versions) as when both last held the same records
+        string Settle(long size, DateTimeOffset at, string? rv) => $"{Stamp(size, at)}#{rv}|{LocalStamp(path)}#{mineVer}";
+        if (theirs.Count == 1 && theirs[0].Name == canonical && state.Settled.GetValueOrDefault(theirs[0].Name) == Settle(theirs[0].Size, theirs[0].ModTime, theirVer))
+            return (0, false, false);
+
         var down = 0;
+        var up = false;
+        var replaced = false;
         HashSet<string>? remoteIds = null;   // the canonical file's, as it is on the remote
-        foreach (var f in theirs)
+        string? newVer = mineVer ?? theirVer;
+
+        if (cmp < 0)
         {
+            // the remote was recorded with a newer game version: it replaces this PC's copy
+            var f = theirs.FirstOrDefault(f => f.Name == canonical) ?? theirs[0];
             var got = Path.Combine(tmp, Guid.NewGuid().ToString("N") + "." + ext);
             RcloneOrThrow("copyto", $"{root}/{f.Name}", got);
-            if (f.Name == canonical) remoteIds = Ids(got, ext);
-            Directory.CreateDirectory(dir);
+            remoteIds = Ids(got, ext);
             using (Recordings.Lock(store))
-                down += ext == "db" ? MergeDb(path, got, tmp) : MergeFoz(path, got);
+            {
+                if (ext == "db") ReplaceDb(path, got);
+                else File.Copy(got, path, true);
+            }
             File.Delete(got);
+            replaced = true;
+            newVer = theirVer;
+            Log?.Report($"remote sync: {game?.Name ?? gameId}: the remote's copy is from a newer game version ({theirVer} over {mineVer}): it replaced this PC's");
+            Merged(gameId, listed, path, ext);
+            if (f.Name != canonical) up = true;   // goes up under the current name
         }
-        if (down > 0) Merged(gameId, Games.FirstOrDefault(s => s.Game.Id == gameId)?.Game, path, ext);   // a game listed now: its keys and plan
+        else if (cmp > 0)
+        {
+            // this PC's game version is newer: its copy replaces the remote's
+            up = true;
+            replaced = true;
+            Log?.Report($"remote sync: {game?.Name ?? gameId}: this PC's copy is from a newer game version ({mineVer} over {theirVer}): it replaces the remote's");
+        }
+        else
+        {
+            // the same version or one unknown: the remote's records this PC lacks
+            foreach (var f in theirs)
+            {
+                var got = Path.Combine(tmp, Guid.NewGuid().ToString("N") + "." + ext);
+                RcloneOrThrow("copyto", $"{root}/{f.Name}", got);
+                if (f.Name == canonical) remoteIds = Ids(got, ext);
+                Directory.CreateDirectory(dir);
+                using (Recordings.Lock(store))
+                    down += ext == "db" ? MergeDb(path, got, tmp) : MergeFoz(path, got);
+                File.Delete(got);
+            }
+            if (down > 0) Merged(gameId, listed, path, ext);
+        }
 
-        // 2. this PC's records the remote lacks, or a game file under another name: the merged copy goes up
+        // this PC's copy goes up: a newer game version, records the remote lacks, or a game file under another name
         var snapshot = Path.Combine(tmp, Guid.NewGuid().ToString("N") + "." + ext);
         using (Recordings.Lock(store))
         {
-            if (!File.Exists(path)) return (down, false);
+            if (!File.Exists(path)) return (down, false, replaced);
             File.Copy(path, snapshot, true);
         }
         var mine = Ids(snapshot, ext);
-        var up = remoteIds == null || !mine.IsSubsetOf(remoteIds);
+        up |= remoteIds == null || !mine.IsSubsetOf(remoteIds);
         if (up) RcloneOrThrow("copyto", snapshot, $"{root}/{canonical}");
         foreach (var old in theirs.Where(f => f.Name != canonical))   // its records are in the canonical file now
+        {
             RcloneOrThrow("deletefile", $"{root}/{old.Name}");
+            removed.Add(old.Name);
+        }
         File.Delete(snapshot);
+        if (up || versions.GetValueOrDefault(canonical)?.Version != newVer || !versions.ContainsKey(canonical))
+            changed[canonical] = new(newVer, mine.Count, DateTimeOffset.Now);
 
         // remember both sides as settled
-        var (lc, listed) = Rclone(["lsjson", $"{root}/{canonical}", "--no-mimetype"]);
-        if (lc == 0 && JsonSerializer.Deserialize<List<JsonElement>>(listed) is [var e, ..])
-            state.Settled[canonical] = $"{Stamp(e.GetProperty("Size").GetInt64(), e.GetProperty("ModTime").GetDateTimeOffset())}|{LocalStamp(path)}";
+        var (lc, listedJson) = Rclone(["lsjson", $"{root}/{canonical}", "--no-mimetype"]);
+        if (lc == 0 && JsonSerializer.Deserialize<List<JsonElement>>(listedJson) is [var e, ..])
+            state.Settled[canonical] = Settle(e.GetProperty("Size").GetInt64(), e.GetProperty("ModTime").GetDateTimeOffset(), newVer);
         foreach (var old in theirs.Where(f => f.Name != canonical)) state.Settled.Remove(old.Name);
-        return (down, up);
+        return (down, up, replaced);
+    }
+
+    /// <summary>Replaces this PC's recording with a downloaded one (blobs that don't match their hash left out); the caller
+    /// holds the recording lock.</summary>
+    void ReplaceDb(string path, string got)
+    {
+        var tmpOut = path + ".sync.tmp";
+        PsoDb.WriteCompact(tmpOut, PsoDb.Read(got).Where(r =>
+            r.Tag != 'B' || (r.Payload.Length >= 20 && SHA1.HashData(r.Payload.AsSpan(20)).AsSpan().SequenceEqual(r.Payload.AsSpan(0, 20)))));
+        File.Move(tmpOut, path, true);
     }
 
     /// <summary>A record's identity as <see cref="Recordings.Merge"/> dedupes it: a blob by its hash, anything else by its key.</summary>
