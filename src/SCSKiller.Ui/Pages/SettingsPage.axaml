@@ -510,7 +510,7 @@
                         <StackPanel Spacing="8">
                             <Rectangle Classes="Divider" Margin="0,6" />
                             <TextBlock Text="Sync recordings with an rclone remote" Classes="Section" />
-                            <TextBlock Text="Keeps every game's recording in step with a folder named scskiller on the remote, both ways: the copy from the newer game version wins; on the same version both are merged, keeping every shader. Uses your rclone setup; SCSKiller never sees its login. Unofficial, added in this fork."
+                            <TextBlock Text="Keeps every game's recording in step with a folder named scskiller on the remote, both ways: records are merged, never overwritten. Uses your rclone setup; SCSKiller never sees its login. Unofficial, added in this fork."
                                        Classes="Caption" TextWrapping="Wrap" />
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                 <TextBlock x:Name="SyncRemoteLabel" Text="Remote" VerticalAlignment="Center" TextWrapping="Wrap" />
