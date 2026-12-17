@@ -431,6 +431,17 @@
                                 <TextBlock Text="Shows the Library's summary as two slim tiles." Classes="Caption" TextWrapping="Wrap" />
                             </StackPanel>
                         </CheckBox>
+                        <StackPanel Spacing="6" IsVisible="{Binding ShowsGamesFolder, Mode=OneTime}">
+                            <TextBlock Text="Game data folder" Classes="Header" />
+                            <TextBlock Text="Compiled caches, plans and recordings. Moving them leaves a link in SCSKiller's data folder, so nothing else changes. Close games and wait for compiles first."
+                                       Classes="Caption" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding GamesFolderLine}" Classes="Caption" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Change folder…" Click="OnChangeGamesFolder" IsEnabled="{Binding CanMoveGames}" />
+                                <Button Content="Move back to default" Click="OnGamesFolderBack" IsVisible="{Binding GamesFolderMoved}" IsEnabled="{Binding CanMoveGames}" />
+                            </StackPanel>
+                            <c:InfoBar IsVisible="{Binding HasGamesFolderMessage}" Message="{Binding GamesFolderMessage}" Severity="{Binding GamesFolderSeverity}" IsClosable="False" />
+                        </StackPanel>
                         <StackPanel>
                             <TextBlock Text="Theme" Classes="Header" />
                             <ComboBox ItemsSource="{Binding Themes, Mode=OneTime}" SelectedIndex="{Binding ThemeIndex, Mode=TwoWay}" MinWidth="220"

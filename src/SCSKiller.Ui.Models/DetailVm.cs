@@ -480,8 +480,8 @@ public sealed class DetailVm(string id) : Bindable
         : DriverChanged ? $"Its last compile was for driver {s.WarmedDriverVersion}"
         : Dx11Only && Pct is null or 100 ? (Compiled ? "Covers" : "Will cover") + " every DirectX 11 shader in the game files" + (Core.Planning.Planner.D3D11CoversVs(Host.Core.Vendor.Caps) || P.D3D11Draws > 0 ? "" : " but the vertex shaders")
         : ScsKiller.OnlyRecorded(s) ? "Compiles only the recorded pipelines"
-        : s.WholePipelineCache ? (Pct is { } hit ? $"{hit}% of the pipelines its first launch after the last compile created came from the cache"
-            : s.WarmedAt != null ? "Measured on the game's next launch: how many of its pipelines come from the cache" : "Measured on the first launch after its compile")
+        : s.WholePipelineCache ? (Pct is { } hit ? $"{hit}% of the pipelines the game asked for last time you played came from the cache"
+            : "Measured when you play: how many of its pipelines come from the cache")
         : Pct is not { } pct ? "Measured again on the next compile"
         : (Compiled || s.NewOnly ? "Covers" : s.WarmedAt != null ? "Its last compile covered" : "Will cover")
           + ScsKiller.CoverageWhat(s, pct, RecordOn)
@@ -591,7 +591,7 @@ public sealed class DetailVm(string id) : Bindable
     public string LeftTitle => Rt || RtUnseen ? "Ray-traced effects aren't compiled yet" : "Some shaders still compile while you play";
 
     public string CoverageValue => Pct is { } pct ? $"{pct}%" : Dx11Only && !s.CompileUnreached ? "All" : Format.Dash;
-    public string CoverageLabel => s.CompileUnreached ? "not used" : Pct != null && s.WholePipelineCache ? "from cache" : Pct != null || Dx11Only ? "covered" : ScsKiller.OnlyRecorded(s) ? "recorded only" : "not yet";
+    public string CoverageLabel => s.CompileUnreached ? "not used" : Pct != null && s.WholePipelineCache ? "from cache" : Pct != null || Dx11Only ? "covered" : ScsKiller.OnlyRecorded(s) ? "recorded only" : s.WholePipelineCache && s.WarmedAt != null ? "not played yet" : "not yet";
     /// <summary>The ring's arc as path data, in a 120 px box with a 12 px stroke; null when it isn't drawn in that colour.</summary>
     public string? GoodArc => GoodCoverage ? Arc() : null;
     public string? LowArc => LowCoverage ? Arc() : null;

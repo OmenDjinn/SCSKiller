@@ -2605,11 +2605,17 @@ public sealed partial class ScsKiller : IScsKiller
     public static int? ShownPercent(GameState s) => s.WholePipelineCache ? LaunchPercent(s) : PlanPercent(s);
 
     /// <summary>The ring where the driver caches whole pipelines (<see cref="GameState.WholePipelineCache"/>): the share of the
-    /// pipelines the first launch after the last compile created that came from the cache. There the plan's share of every
-    /// VS x PS pairing (<see cref="PlanPercent"/>) counts pairings the game never draws and falls as recordings reveal more of
-    /// them; the launch measures what a player feels. Floored, never 100 while it compiled any; null until that launch.</summary>
-    public static int? LaunchPercent(GameState s) => s.CompileUnreached || s.Plan == null || s.LaunchSinceWarm is not { } l || l.Hits + l.Compiles <= 0 ? null
-        : (int)Math.Min(100 * l.Hits / (l.Hits + l.Compiles), l.Compiles > 0 ? 99 : 100);
+    /// pipelines the game asked for that came from a cache (the driver's or the game's library), in the last session played,
+    /// else the first launch after the last compile. There the plan's share of every VS x PS pairing (<see cref="PlanPercent"/>)
+    /// counts pairings the game never draws; a session measures what a player feels. A compile after the session only adds to
+    /// the cache, so its rate stands until the next. Floored, never 100 while it compiled any; null until a session is measured.</summary>
+    public static int? LaunchPercent(GameState s)
+    {
+        if (s.CompileUnreached || s.Plan == null) return null;
+        var (hits, compiles) = s.LastSession is { } l && l.CacheHits + l.FromGameLibrary + l.Compiles > 0 ? (l.CacheHits + l.FromGameLibrary, l.Compiles)
+            : s.LaunchSinceWarm is { } f ? (f.Hits, f.Compiles) : (0, 0);
+        return hits + compiles <= 0 ? null : (int)Math.Min(100 * hits / (hits + compiles), compiles > 0 ? 99 : 100);
+    }
 
     /// <summary>The plan's coverage of the stage sets the planner found (see <see cref="ShownPercent"/>).</summary>
     public static int? PlanPercent(GameState s)

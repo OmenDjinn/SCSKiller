@@ -1,3 +1,4 @@
+using Avalonia.Platform.Storage;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -60,10 +61,20 @@ public sealed partial class SettingsPage : UserControl
     void OnChanged(GameState _) => refresh.Request();
     void OnRemoteSync(RemoteSyncStatus _) => Host.Ui.TryEnqueue(Vm.RemoteSyncChanged);
     async void OnSyncNow(object? _, RoutedEventArgs __) => await Vm.SyncNowAsync();
+    async void OnGamesFolderBack(object? _, RoutedEventArgs __) => await Vm.MoveGamesAsync(null);
+    async void OnChangeGamesFolder(object? _, RoutedEventArgs __)
+    {
+        string? picked;
+        try { picked = (await App.Main.StorageProvider.OpenFolderPickerAsync(new() { Title = "Move game data here" })).FirstOrDefault()?.TryGetLocalPath(); }
+        catch (Exception) { return; }
+        if (picked == null) return;
+        await Vm.MoveGamesAsync(picked);
+    }
 
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
+        _ = Vm.ReadGamesFolderSizeAsync();
         Patreon.Watch(true);
         Vm.Watch(true);
         Host.Core.GameChanged += OnChanged;

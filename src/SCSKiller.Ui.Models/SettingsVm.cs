@@ -256,6 +256,58 @@ public sealed class SettingsVm : Bindable
         RemoteSyncChanged();
     }
 
+    // Where the per-game folders live (GamesFolder): games\ itself, or a link to the folder chosen here
+    public bool ShowsGamesFolder => GamesFolder.Supported && Real != null && AppStore.Moved == null;
+    public string GamesFolderPath => Real is { } r ? GamesFolder.Current(r.Store.DataDir) : "";
+    public bool GamesFolderMoved => Real is { } r && GamesFolder.IsMoved(r.Store.DataDir);
+    string? gamesFolderSize;
+    public string GamesFolderLine => GamesFolderPath + (gamesFolderSize is { } z ? $" ({z})" : "");
+    public bool MovingGames { get; private set; }
+    public string? GamesFolderMessage { get; private set; }
+    public bool GamesFolderFailed { get; private set; }
+    public bool HasGamesFolderMessage => GamesFolderMessage != null;
+    public InfoBarSeverity GamesFolderSeverity => GamesFolderFailed ? InfoBarSeverity.Error : MovingGames ? InfoBarSeverity.Informational : InfoBarSeverity.Success;
+    public bool CanMoveGames => !MovingGames && Real != null;
+    void GamesFolderChanged() => Changed(nameof(GamesFolderPath), nameof(GamesFolderLine), nameof(GamesFolderMoved), nameof(MovingGames), nameof(GamesFolderMessage),
+        nameof(HasGamesFolderMessage), nameof(GamesFolderFailed), nameof(GamesFolderSeverity), nameof(CanMoveGames));
+    public async Task ReadGamesFolderSizeAsync()
+    {
+        if (Real is not { } r) return;
+        var bytes = await Task.Run(() => GamesFolder.Size(GamesFolder.Current(r.Store.DataDir)));
+        gamesFolderSize = Format.Bytes(bytes);
+        GamesFolderChanged();
+    }
+
+    /// <summary>Why the games can't move right now (a compile, a game or a sync using them); null when they can.</summary>
+    public string? GamesBusy() => Real is not { } r ? "Not available." : r.Compiling || r.QueueRunning ? "Wait for the compile to finish, or stop it, first."
+        : Host.Core.Games.FirstOrDefault(g => g.Playing) is { } p ? $"Close {p.Game.Name} first." : r.RemoteSync.Running ? "Wait for the recording sync to finish first." : null;
+
+    /// <summary>Why <paramref name="picked"/> can't take the games; null when it can.</summary>
+    public string? GamesTargetRefusal(string picked) => Real is not { } r ? "Not available." : GamesBusy() ?? GamesFolder.Refusal(r.Store.DataDir, GamesFolder.TargetFor(picked));
+
+    /// <summary>Moves the games to <paramref name="picked"/> (or back to the data folder when null).</summary>
+    public async Task MoveGamesAsync(string? picked)
+    {
+        if (Real is not { } r || MovingGames) return;
+        if (GamesBusy() is { } busy) { (GamesFolderMessage, GamesFolderFailed) = (busy, true); GamesFolderChanged(); return; }
+        MovingGames = true;
+        GamesFolderFailed = false;
+        var progress = new Progress<string>(m => { GamesFolderMessage = m; GamesFolderChanged(); });
+        try
+        {
+            if (picked == null) await GamesFolder.MoveBackAsync(r.Store.DataDir, progress, CancellationToken.None);
+            else await GamesFolder.MoveAsync(r.Store.DataDir, GamesFolder.TargetFor(picked), progress, CancellationToken.None);
+            GamesFolderMessage = $"Game data is now in {GamesFolder.Current(r.Store.DataDir)}.";
+        }
+        catch (Exception e)
+        {
+            (GamesFolderMessage, GamesFolderFailed) = ($"Couldn't move the game data, nothing changed: {e.Message}", true);
+        }
+        MovingGames = false;
+        GamesFolderChanged();
+        await ReadGamesFolderSizeAsync();
+    }
+
     public static readonly int[] RecordingLimits = ScsKiller.RecordingLimits;
     public static readonly string[] RecordingLimitLabels = RecordingLimits.Select(ScsKiller.LimitText).ToArray();
     public int RecordingLimitIndex
