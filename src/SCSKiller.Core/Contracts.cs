@@ -711,7 +711,8 @@ public sealed record Settings(int Threads, WarmPriority Priority, DriverUpdateMo
     bool CompactUi = false,   // the Library's summary as two slim tiles instead of the cards
     DateTimeOffset? SupportFirstUse = null,   // the first window shown with this field known: an update starts the count like a new install (SupportPopup)
     int SupportAsks = 0,   // times the support popup showed; SupportPopup.MaxAsks once answered
-    DateTimeOffset? SupportAskedAt = null);   // the last time it showed
+    DateTimeOffset? SupportAskedAt = null,   // the last time it showed
+    string? SyncRemote = null);   // unofficial (fork): the rclone remote whose scskiller folder recordings sync with (ScsKiller.RemoteSync); null = off
 
 /// <summary>Merging: a finished warm's dbs go into the game's D3DSCache folder (NVIDIA from 621), its progress in the bytes its checks and inserts read.</summary>
 public enum QueueStage { Waiting, Indexing, Planning, Materializing, Warming, Merging, Paused, Done, Failed, Stopped, Saving, Finishing }

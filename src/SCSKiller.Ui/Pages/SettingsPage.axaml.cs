@@ -58,6 +58,8 @@ public sealed partial class SettingsPage : UserControl
     }
 
     void OnChanged(GameState _) => refresh.Request();
+    void OnRemoteSync(RemoteSyncStatus _) => Host.Ui.TryEnqueue(Vm.RemoteSyncChanged);
+    async void OnSyncNow(object? _, RoutedEventArgs __) => await Vm.SyncNowAsync();
 
     protected override void OnLoaded(RoutedEventArgs e)
     {
@@ -65,6 +67,8 @@ public sealed partial class SettingsPage : UserControl
         Patreon.Watch(true);
         Vm.Watch(true);
         Host.Core.GameChanged += OnChanged;
+        if (Host.Core is ScsKiller real) real.RemoteSyncChanged += OnRemoteSync;
+        Vm.LoadRemotes();
     }
 
     protected override void OnUnloaded(RoutedEventArgs e)
@@ -73,6 +77,7 @@ public sealed partial class SettingsPage : UserControl
         Patreon.Watch(false);
         Vm.Watch(false);
         Host.Core.GameChanged -= OnChanged;
+        if (Host.Core is ScsKiller real) real.RemoteSyncChanged -= OnRemoteSync;
     }
 
     void OnSignIn(object? _, RoutedEventArgs __) => AccountVm.SignIn();

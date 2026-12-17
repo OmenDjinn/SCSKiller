@@ -208,6 +208,54 @@ public sealed class SettingsVm : Bindable
     public string TraversalNote => TraversalFix.SettingsLine + (TraversalLowVram ? "" : " " + TraversalFix.VramLine) + " " + TraversalFix.PerGameLine;
     public string TraversalWarning => TraversalFix.LowVramWarning;
 
+    // unofficial (fork): recordings sync with a chosen rclone remote's scskiller folder (ScsKiller.RemoteSync)
+    static ScsKiller? Real => Host.Core as ScsKiller;
+    IReadOnlyList<string> remotes = [];
+    IReadOnlyList<string> syncChoices = ["Off"];   // one list per read of rclone's: a new one would reset the box's selection
+    /// <summary>Reads rclone's remotes off the UI thread; the list shows "Off" until then.</summary>
+    public void LoadRemotes() => _ = Task.Run(() =>
+    {
+        var list = ScsKiller.RcloneRemotes();
+        Host.Ui.TryEnqueue(() => { remotes = list; syncChoices = ["Off", .. list, .. S.SyncRemote is { } r && !list.Contains(r) ? [r] : Array.Empty<string>()]; Changed(nameof(SyncRemoteChoices), nameof(SyncRemoteIndex), nameof(SyncLine)); });
+    });
+    public IReadOnlyList<string> SyncRemoteChoices => syncChoices;
+    public int SyncRemoteIndex
+    {
+        get => S.SyncRemote is { } r ? Math.Max(0, SyncRemoteChoices.ToList().IndexOf(r)) : 0;
+        set
+        {
+            if (value < 0 || value >= SyncRemoteChoices.Count) return;
+            var pick = value == 0 ? null : SyncRemoteChoices[value];
+            if (pick != S.SyncRemote) Save(S with { SyncRemote = pick });   // the core starts a pass when one is chosen
+        }
+    }
+    public bool SyncOn => S.SyncRemote != null;
+    public string SyncLine
+    {
+        get
+        {
+            if (!ScsKiller.RcloneInstalled) return "rclone isn't installed: install it and set up a remote with rclone config.";
+            if (S.SyncRemote is not { } r) return remotes.Count == 0 ? "No rclone remote yet: set one up with rclone config." : "Off.";
+            var st = Real?.RemoteSync;
+            var where = $"{r}:{ScsKiller.RemoteSyncFolder}";
+            if (st is { Running: true }) return $"Syncing with {where}…";
+            if (st?.LastAt is not { } at) return $"Syncs with {where} after each game session, hourly and at start.";
+            return st.Error != null ? $"Last sync {at.LocalDateTime:g} failed." : $"Last sync {at.LocalDateTime:g}: {st.Summary}.";
+        }
+    }
+    public string? SyncMessage => S.SyncRemote != null ? Real?.RemoteSync.Error : null;
+    public bool HasSyncMessage => SyncMessage != null;
+    public bool CanSyncNow => SyncOn && Real?.RemoteSync.Running != true;
+    public void RemoteSyncChanged() => Changed(nameof(SyncLine), nameof(SyncMessage), nameof(HasSyncMessage), nameof(CanSyncNow));
+    public async Task SyncNowAsync()
+    {
+        if (Real is not { } real) return;
+        var t = real.SyncRemoteNow();
+        RemoteSyncChanged();
+        await t;
+        RemoteSyncChanged();
+    }
+
     public static readonly int[] RecordingLimits = ScsKiller.RecordingLimits;
     public static readonly string[] RecordingLimitLabels = RecordingLimits.Select(ScsKiller.LimitText).ToArray();
     public int RecordingLimitIndex

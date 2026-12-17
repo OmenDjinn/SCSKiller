@@ -266,6 +266,7 @@ public partial class App : Application
         Host.StartWithWindowsChanged = () => ApplyStartWithWindows(byUser: true);
         Host.StartsAtSignIn = StartsAtSignIn;
         Updater.Start();
+        real.StartRemoteSyncTimer();   // unofficial (fork): recordings sync with the chosen rclone remote
         // a launch, not a toast's relaunch: its activation wouldn't survive the restart
         if (!args.Any(a => a.StartsWith(InstanceIdentity.ToastRelaunchArg, StringComparison.Ordinal))) _ = Updater.ApplyAtStartAsync(args);
         if (Updater.HasResume)   // restarted by "Restart to update": the queue goes on once the games are known

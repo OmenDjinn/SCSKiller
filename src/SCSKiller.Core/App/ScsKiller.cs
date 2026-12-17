@@ -541,6 +541,7 @@ public sealed partial class ScsKiller : IScsKiller
             var maximumChanged = value.MaximumPlans != Settings.MaximumPlans;
             var communityOn = value.UseCommunityDb && !Settings.UseCommunityDb;
             var shareOn = value.ShareRecordings && !Settings.ShareRecordings;
+            var syncOn = !string.IsNullOrEmpty(value.SyncRemote) && value.SyncRemote != Settings.SyncRemote;
             var checkOn = ActiveCheck.Allowed(value) && !ActiveCheck.Allowed(Settings);   // chosen after this start's scan
             var limitChanged = value.RecordingLimitMB != Settings.RecordingLimitMB;
             var welcomed = AwaitsWelcome && value.WelcomeSeen;   // a box left ticked changes no setting
@@ -578,6 +579,7 @@ public sealed partial class ScsKiller : IScsKiller
             if (gpuChanged) Task.Run(RedetectGpu);   // the restart note
             if (communityOn) StartCommunitySync();
             if (shareOn) StartSharing();
+            if (syncOn) SyncRemoteSoon();
             if (checkOn && ActiveCheck is { } active) ActiveCheckSent = Task.Run(() => active.SendAsync());
             if (recordersChanged && ManageRecorders)
                 Task.Run(() =>
@@ -16170,6 +16172,7 @@ public sealed partial class ScsKiller : IScsKiller
             SteamPlaceSoon(g.Id, exited: true);
             MergeD3DSCacheSoon(g);
             StartSharing([g]);   // also without a new recording: the command line's compile indexes a build but can't share
+            SyncRemoteSoon();   // what this run recorded goes to the chosen remote
             if (ManageRecorders)   // a recorder change that waited for the game to exit (Reconcile)
                 try { ReconcileRecorders(g.Id); }
                 catch (Exception e) { Log?.Report($"{g.Name}: reconciling the recorder failed: {e.Message}"); }

@@ -507,6 +507,22 @@
                                 <Button Classes="Side" Content="Remove recorders" Click="OnRemoveRecorders" />
                             </Grid>
                         </StackPanel>
+                        <StackPanel Spacing="8">
+                            <Rectangle Classes="Divider" Margin="0,6" />
+                            <TextBlock Text="Sync recordings with an rclone remote" Classes="Section" />
+                            <TextBlock Text="Keeps every game's recording in step with a folder named scskiller on the remote, both ways: records are merged, never overwritten. Uses your rclone setup; SCSKiller never sees its login. Unofficial, added in this fork."
+                                       Classes="Caption" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock x:Name="SyncRemoteLabel" Text="Remote" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <ComboBox Grid.Column="1" ItemsSource="{Binding SyncRemoteChoices}" MinWidth="140"
+                                          SelectedIndex="{Binding SyncRemoteIndex, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding #SyncRemoteLabel}" />
+                            </Grid>
+                            <Grid Classes="Split" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12">
+                                <TextBlock Text="{Binding SyncLine}" Classes="Caption" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                <Button Classes="Side" Content="Sync now" Click="OnSyncNow" IsEnabled="{Binding CanSyncNow}" />
+                            </Grid>
+                            <c:InfoBar IsVisible="{Binding HasSyncMessage}" Message="{Binding SyncMessage}" Severity="Error" IsClosable="False" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </Grid>
